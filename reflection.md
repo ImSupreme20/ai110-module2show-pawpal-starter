@@ -38,7 +38,26 @@ During implementation I made three meaningful changes from the initial sketch:
 
 ---
 
-## Phase 4: Algorithmic Tradeoffs
+## Phase 2: Scheduling Logic and Tradeoffs
+
+### 2a. Constraints and Priorities
+
+**Constraints the scheduler considers:**
+- **Time budget:** Owner's available minutes per day (hard constraint—no task can exceed this).
+- **Task duration:** Each task requires a fixed number of minutes.
+- **Priority level:** Tasks are sorted High → Medium → Low.
+- **Task frequency:** Tasks may recur (Once, Daily, Weekly); incomplete tasks from past days are included.
+- **Preferred time:** Tasks may specify a time slot (Morning, Afternoon, Evening) or be "Anytime."
+- **Due date:** Tasks only appear if their due_date ≤ target_date.
+
+**Decision on which constraints matter most:**
+I prioritized *priority level* and *time budget* as the hardest constraints because:
+1. A pet owner explicitly marks tasks High/Medium/Low to indicate what *must* happen.
+2. The time budget is a hard physical limit—the owner cannot do more than available.
+3. Preferred time adds usability (avoiding conflicts) but is softer—tasks can shift slots if needed.
+4. Frequency is important but secondary; a missed low-priority task is acceptable.
+
+---
 
 ### 2b. Tradeoffs
 
@@ -82,6 +101,111 @@ When I asked for help implementing `detect_conflicts`, the AI suggested checking
 
 I used separate sessions for (1) initial class design, (2) scheduling algorithm, and (3) test generation. This prevented earlier context from polluting later decisions — the test-generation session didn't "know" about the design debates from session 1, so it generated tests against the *final* API rather than an intermediate one. It also made it easier to evaluate each AI suggestion in isolation.
 
-### The role of the human architect
+---
 
-AI tools accelerated every phase of this project, but they did not replace judgment. The AI generated code; I decided *what to build* and *why*. The most important decisions — what tradeoffs to accept, what to leave out, how to structure the reasoning summary for a non-technical user — required understanding the scenario, not just the code. Working with AI effectively meant staying in the role of lead architect: setting the requirements, reviewing every suggestion critically, and taking ownership of the final design.
+## Phase 3: AI Collaboration
+
+### 3a. How You Used AI
+
+**Design brainstorming:** I asked Copilot to generate class skeletons and UML diagrams from plain-English descriptions of Owner, Pet, Task, and Scheduler. This surfaced method names like `mark_complete` returning `Optional[Task]` that I hadn't thought of initially.
+
+**Test generation:** Using "Generate tests" on completed methods produced happy-path tests rapidly. I then manually extended them to cover edge cases (zero available minutes, conflicting due_times, recurrence logic).
+
+**Algorithmic refinement:** I used Copilot to suggest conflict detection strategies and slot-assignment logic. For each suggestion, I evaluated it against clarity, testability, and real-world utility.
+
+**Most helpful prompts:**
+- "How should Scheduler.sort_by_time() handle HH:MM strings?"
+- "What are the most important edge cases for a pet scheduler?"
+- "Why would overlap detection be harder than exact-time conflict detection?"
+
+### 3b. Judgment and Verification
+
+**One moment I rejected an AI suggestion:**
+
+When I asked for conflict detection, Copilot suggested checking for *overlapping* time windows (start + duration > other start). This was technically more correct but required every task to have a due_time and complex interval arithmetic. I rejected it because:
+1. **Testability:** Harder to unit-test without duration end-time calculations.
+2. **User complexity:** Most pet owners won't have tasks that truly overlap; exact-time clashes are the real error.
+3. **Documentation:** Exact-match is simpler to explain in the reasoning summary.
+
+I kept the simpler exact-time approach and documented the tradeoff in 2b. This showed me that "better" code ≠ best for the scenario.
+
+---
+
+## Phase 4: Testing and Verification
+
+### 4a. What You Tested
+
+**Core behaviors tested (25 tests total):**
+
+1. **Plan generation:** Empty task list returns empty plan. Single task is scheduled. Total minutes never exceed available.
+2. **Priority ordering:** High beats Low/Medium when only one fits. High-priority tasks are always included before lower-priority ones.
+3. **Time slot assignment:** Tasks with due_time go to the correct slot (Morning/Afternoon/Evening). Anytime tasks assign to least-loaded slot.
+4. **Task skipping:** Tasks exceeding remaining time are skipped with a clear reason. Owner preference (prefers_morning) is respected.
+5. **Recurrence:** Marking a task complete returns a new task for the next day (Daily). Weekly recurrence advances by 7 days.
+6. **Conflict detection:** Two tasks at the same HH:MM are flagged; conflicts appear in plan.reasoning_summary().
+7. **Reasoning output:** The reasoning summary contains all scheduled task names, skipped reasons, and total time used.
+
+**Why these tests were important:**
+- Priority and time budget are the core contract of the system.
+- Slot assignment and recurrence are user-facing features.
+- Conflicts are critical warnings; missing them is a bug.
+- Reasoning output is the main way the user understands the plan.
+
+---
+
+### 4b. Confidence
+
+**Confidence level: ⭐⭐⭐⭐ (4/5 stars)**
+
+**High confidence in:**
+- Priority-first scheduling logic (well-tested).
+- Conflict detection for exact times.
+- Recurrence (mark_complete → new task works).
+- Edge cases like zero available minutes.
+
+**Lower confidence in:**
+- Real-world usage with overlapping durations (not tested; exact-match only).
+- Performance with 100+ daily tasks (greedy O(n log n) should be fine, but not load-tested).
+- Multiple pets with shared resources (system handles them independently, no cross-pet optimization).
+
+**Edge cases I would test next:**
+- Tasks due in the past (already overdue when plan is built).
+- Owner with 0 pets.
+- Very long task names or notes (Streamlit display overflow).
+- Rapid recurrence (adding/completing 10+ tasks in a row).
+
+---
+
+## Phase 5: Reflection
+
+### 5a. What Went Well
+
+**Most satisfied with:**
+
+1. **Modular architecture:** Separating logic (pawpal_system.py) from UI (app.py) meant I could verify the scheduler in a CLI demo before touching Streamlit. This prevented bugs from getting tangled with UI state.
+
+2. **Clear reasoning output:** The `DailyPlan.reasoning_summary()` method produces human-readable explanations of every scheduling decision. This is the difference between "your plan" and "here's *why* your plan."
+
+3. **Thoughtful tradeoffs:** I didn't try to build a globally optimal scheduler or overlap detection. Instead, I built what a pet owner actually needs and documented why simpler is better.
+
+---
+
+### 5b. What You Would Improve
+
+**In a second iteration:**
+
+1. **Multi-pet optimization:** Currently, the scheduler treats each pet's tasks independently. A smarter approach would recognize that Morning walks for two dogs could be batched, saving time.
+
+2. **UI responsiveness:** Right now Streamlit reruns on every button click, which could be slow with many tasks. Using session state more aggressively and partial rendering would improve perceived speed.
+
+3. **Data persistence:** Tasks and pet data are lost when the app closes. Adding JSON serialization (save_to_json / load_from_json on Owner) would make the app actually useful for daily use.
+
+4. **Conflict resolution:** Instead of just flagging conflicts, offer an auto-reschedule suggestion (move one task to the next available slot).
+
+---
+
+### 5c. Key Takeaway
+
+**What I learned:**
+
+The most important thing was learning to stay in the role of *lead architect* even when working with powerful AI. The AI generated code fast, but I had to decide *what to build*, *which suggestions to reject*, and *when simpler is better*. Every time I followed my instinct over the AI's suggestion (exact-time conflict detection, greedy scheduling, separate _build_reason method), the system got cleaner and more maintainable. Working with AI effectively means treating it as a skilled junior engineer, not a replacement for human judgment.
